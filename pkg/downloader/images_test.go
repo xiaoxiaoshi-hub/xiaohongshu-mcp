@@ -8,7 +8,10 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"testing"
+
+	"github.com/xpzouying/xiaohongshu-mcp/configs"
 )
 
 func TestIsImageURL(t *testing.T) {
@@ -141,5 +144,40 @@ func TestDownloadImage_SendsUAAndReferer(t *testing.T) {
 	}
 	if info.Size() == 0 {
 		t.Fatalf("下载文件为空")
+	}
+}
+
+func TestProcessImagesCanRetryAfterCacheDirectoryFailure(t *testing.T) {
+	root := t.TempDir()
+	for _, key := range []string{"TMPDIR", "TMP", "TEMP"} {
+		t.Setenv(key, root)
+	}
+	blocked := configs.GetImagesPath()
+	if err := os.WriteFile(blocked, []byte("fixture"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	processor := NewImageProcessor()
+
+	local := filepath.Join(root, "local.png")
+	paths, err := processor.ProcessImages([]string{local})
+	if err != nil || len(paths) != 1 || paths[0] != local {
+		t.Fatalf("local image: %v, %v", paths, err)
+	}
+
+	var requests atomic.Int32
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		requests.Add(1)
+		_, _ = w.Write([]byte{0x89, 'P', 'N', 'G', 0x0d, 0x0a, 0x1a, 0x0a})
+	}))
+	defer server.Close()
+	if _, err := processor.ProcessImages([]string{server.URL}); err == nil || requests.Load() != 0 {
+		t.Fatalf("invalid directory: requests=%d, err=%v", requests.Load(), err)
+	}
+	if err := os.Remove(blocked); err != nil {
+		t.Fatal(err)
+	}
+	paths, err = processor.ProcessImages([]string{server.URL})
+	if err != nil || len(paths) != 1 || filepath.Dir(paths[0]) != blocked || requests.Load() != 1 {
+		t.Fatalf("retry: paths=%v, requests=%d, err=%v", paths, requests.Load(), err)
 	}
 }
