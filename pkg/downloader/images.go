@@ -23,10 +23,8 @@ type ImageDownloader struct {
 
 // NewImageDownloader 创建图片下载器
 func NewImageDownloader(savePath string) *ImageDownloader {
-	// 确保保存目录存在
-	if err := os.MkdirAll(savePath, 0755); err != nil {
-		panic(fmt.Sprintf("failed to create save path: %v", err))
-	}
+	// 保留构造时创建目录的行为。仅远程图片依赖此目录，下载时再检查并报告错误。
+	_ = os.MkdirAll(savePath, 0755)
 
 	return &ImageDownloader{
 		savePath: savePath,
@@ -42,6 +40,10 @@ func (d *ImageDownloader) DownloadImage(imageURL string) (string, error) {
 	// 验证URL格式
 	if !d.isValidImageURL(imageURL) {
 		return "", errors.New("invalid image URL format")
+	}
+
+	if err := os.MkdirAll(d.savePath, 0755); err != nil {
+		return "", errors.Wrap(err, "failed to prepare image directory")
 	}
 
 	// 创建请求并设置请求头
